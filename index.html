@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>orrery · 每日宇宙</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #050508; overflow: hidden; }
+  canvas { width: 100vw; height: 100vh; display: block; }
+  #bar {
+    position: fixed; left: 0; right: 0; bottom: 0; padding: 6px 12px;
+    color: #8a8a96; background: rgba(10,10,14,.85);
+    font: 13px/1.4 ui-monospace, monospace; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+  }
+  #loading {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #556; font: 14px ui-monospace, monospace;
+  }
+  #pin {
+    position: fixed; top: 8px; right: 10px; z-index: 10; cursor: pointer;
+    color: #556; background: rgba(10,10,14,.6); border: 1px solid #333;
+    border-radius: 4px; padding: 2px 8px; font: 12px ui-monospace, monospace;
+    user-select: none; opacity: .6;
+  }
+  #pin:hover { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="pin" title="置顶挂件 (p)">◈ pin</div>
+<div id="loading">正在唤醒今日的宇宙……（需要支持 WebGPU 的浏览器）</div>
+<div id="bar">orrery · 每日宇宙 · 加载中</div>
+<script type="module">
+import init, { create } from './pkg/orrery_web.js';
+
+const canvas = document.getElementById('c');
+const bar = document.getElementById('bar');
+const loading = document.getElementById('loading');
+
+// preflight: tell the user what will happen instead of a wasm panic
+(function () {
+  const ua = navigator.userAgent;
+  const webgpu = !!navigator.gpu;
+  const webgl2 = !!document.createElement('canvas').getContext('webgl2');
+  if (!webgpu && !webgl2) {
+    loading.innerHTML = '这个浏览器既没有 WebGPU 也没有 WebGL2。<br>请使用 Chrome / Edge 稳定版或 Safari 26+ 打开。';
+    throw new Error('no webgpu/webgl2');
+  }
+  if (!webgpu && /Firefox/i.test(ua)) {
+    loading.innerHTML = '检测到 Firefox：将使用 WebGL2 回退（效果略逊于 WebGPU）。<br>想要完整体验可用 Chrome / Edge / Safari 26+ 打开，正在加载……';
+  }
+})();
+
+function fit() {
+  const cw = canvas.clientWidth, ch = canvas.clientHeight;
+  if (!cw || !ch) return; // not laid out yet (e.g. just moved into the PiP doc)
+  // cap backing resolution: keeps texture size sane on hidpi/large monitors
+  const MAX_DIM = 4096;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  dpr = Math.min(dpr, MAX_DIM / Math.max(cw, ch, 1));
+  canvas.width = Math.floor(cw * dpr);
+  canvas.height = Math.floor(ch * dpr);
+}
+fit();
+
+try {
+  await init();
+  const app = await create(canvas);
+  app.resize(canvas.width, canvas.height);
+  loading.remove();
+
+  let resizePending = false;
+  window.addEventListener('resize', () => {
+    if (resizePending) return; // coalesce resize storms (surface churn flicker)
+    resizePending = true;
+    requestAnimationFrame(() => {
+      resizePending = false;
+      fit(); app.resize(canvas.width, canvas.height);
+    });
+  });
+
+  let dragging = false, lx = 0, ly = 0;
+  const onDown = e => { dragging = true; lx = e.clientX; ly = e.clientY; };
+  const onUp = () => dragging = false;
+  const onMove = e => {
+    if (!dragging) return;
+    app.drag(e.clientX - lx, e.clientY - ly);
+    lx = e.clientX; ly = e.clientY;
+  };
+  const onKey = e => {
+    if (e.key === 'p') { togglePin(); return; }
+    if (e.key.length === 1) app.key(e.key);
+    else if (e.key === 'ArrowLeft') app.pan(-1, 0);
+    else if (e.key === 'ArrowRight') app.pan(1, 0);
+    else if (e.key === 'ArrowUp') app.pan(0, 1);
+    else if (e.key === 'ArrowDown') app.pan(0, -1);
+  };
+  canvas.addEventListener('mousedown', onDown); // element-level: follows the canvas
+  function attachInput(win) {
+    win.addEventListener('mousemove', onMove);
+    win.addEventListener('mouseup', onUp);
+    win.addEventListener('keydown', onKey);
+  }
+  function detachInput(win) {
+    win.removeEventListener('mousemove', onMove);
+    win.removeEventListener('mouseup', onUp);
+    win.removeEventListener('keydown', onKey);
+  }
+  attachInput(window);
+  canvas.addEventListener('wheel', e => { e.preventDefault(); app.wheel(e.deltaY); }, { passive: false });
+  // ---- widget mode: pop the canvas into an always-on-top PiP window ----
+  let pipWin = null;
+  const pinBtn = document.getElementById('pin');
+  async function togglePin() {
+    if (!('documentPictureInPicture' in window)) {
+      bar.textContent = location.protocol === 'https:'
+        ? '当前浏览器不支持画中画挂件（Chrome/Edge 支持；桌面应用 --widget 全平台支持）'
+        : '挂件 pin 需要 HTTPS：https://' + location.hostname + ':8443/';
+      return;
+    }
+    if (!pipWin) {
+      pipWin = await documentPictureInPicture.requestWindow({ width: 520, height: 340 });
+      // the PiP document has NO stylesheet — the canvas would display at its
+      // raw attribute size (huge) and we'd see a cropped corner. Inject ours.
+      const style = pipWin.document.createElement('style');
+      style.textContent = 'html,body{margin:0;height:100%;background:#050508;overflow:hidden}'
+        + 'canvas{width:100vw;height:100vh;display:block}';
+      pipWin.document.head.appendChild(style);
+      pipWin.document.body.style.margin = '0';
+      pipWin.document.body.appendChild(canvas);
+      detachInput(window);
+      attachInput(pipWin); // PiP is a separate window: main-window listeners don't fire there
+      pipWin.addEventListener('pagehide', async () => {
+        detachInput(pipWin);
+        attachInput(window);
+        document.body.insertBefore(canvas, pinBtn);
+        pipWin = null;
+        await new Promise(r => requestAnimationFrame(r)); // wait for layout
+        fit(); app.resize(canvas.width, canvas.height);
+      });
+      // wait until the PiP window has actually laid out before measuring
+      await new Promise(r => pipWin.requestAnimationFrame(() => pipWin.requestAnimationFrame(r)));
+      fit(); app.resize(canvas.width, canvas.height);
+      pipWin.addEventListener('resize', () => { fit(); app.resize(canvas.width, canvas.height); });
+      schedule();
+    } else {
+      pipWin.close();
+    }
+  }
+  pinBtn.addEventListener('click', togglePin);
+
+  // (keyboard/mouse listeners are managed via attachInput/detachInput above)
+
+  let lastStatus = 0;
+  function schedule() {
+    (pipWin || window).requestAnimationFrame(raf);
+  }
+  function raf(t) {
+    app.frame(t);
+    if (t - lastStatus > 500) { bar.textContent = app.status(); lastStatus = t; }
+    schedule();
+  }
+  schedule();
+} catch (e) {
+  loading.textContent = '启动失败：' + e;
+}
+</script>
+</body>
+</html>
