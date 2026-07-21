@@ -3,10 +3,13 @@
 <head>
 <meta charset="utf-8">
 <title>orrery · 每日宇宙</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <style>
   html, body { margin: 0; height: 100%; background: #050508; overflow: hidden; }
-  canvas { width: 100vw; height: 100vh; display: block; }
+  canvas { width: 100vw; height: 100vh; display: block; touch-action: none; }
+  @media (pointer: coarse) {
+    #pin, #snd { font-size: 16px; padding: 6px 14px; }
+  }
   #bar {
     position: fixed; left: 0; right: 0; bottom: 0; padding: 6px 12px;
     color: #8a8a96; background: rgba(10,10,14,.85);
@@ -106,6 +109,31 @@ try {
     else if (e.key === 'ArrowDown') app.pan(0, -1);
   };
   canvas.addEventListener('mousedown', onDown); // element-level: follows the canvas
+
+  // ---- touch: one-finger drag = rotate, pinch = zoom ----
+  let tPrev = null, pinch = 0;
+  const tdist = ts => Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY);
+  canvas.addEventListener('touchstart', e => {
+    e.preventDefault();
+    if (e.touches.length === 1) tPrev = [e.touches[0].clientX, e.touches[0].clientY];
+    if (e.touches.length === 2) pinch = tdist(e.touches);
+  }, { passive: false });
+  canvas.addEventListener('touchmove', e => {
+    e.preventDefault();
+    if (e.touches.length === 1 && tPrev) {
+      const [x, y] = [e.touches[0].clientX, e.touches[0].clientY];
+      app.drag(x - tPrev[0], y - tPrev[1]);
+      tPrev = [x, y];
+    } else if (e.touches.length === 2) {
+      const d = tdist(e.touches);
+      if (pinch > 0) app.wheel((d - pinch) * 0.5);
+      pinch = d;
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchend', e => {
+    if (e.touches.length === 0) tPrev = null;
+    if (e.touches.length < 2) pinch = 0;
+  });
   function attachInput(win) {
     win.addEventListener('mousemove', onMove);
     win.addEventListener('mouseup', onUp);
