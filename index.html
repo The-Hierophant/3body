@@ -24,11 +24,19 @@
     user-select: none; opacity: .6;
   }
   #pin:hover { opacity: 1; }
+  #snd {
+    position: fixed; top: 8px; left: 10px; z-index: 10; cursor: pointer;
+    color: #556; background: rgba(10,10,14,.6); border: 1px solid #333;
+    border-radius: 4px; padding: 2px 8px; font: 12px ui-monospace, monospace;
+    user-select: none; opacity: .6;
+  }
+  #snd:hover { opacity: 1; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <div id="pin" title="置顶挂件 (p)">◈ pin</div>
+<div id="snd" title="声音 (m)">♪ off</div>
 <div id="loading">正在唤醒今日的宇宙……（需要支持 WebGPU 的浏览器）</div>
 <div id="bar">orrery · 每日宇宙 · 加载中</div>
 <script type="module">
@@ -90,6 +98,7 @@ try {
   };
   const onKey = e => {
     if (e.key === 'p') { togglePin(); return; }
+    if (e.key === 'm') { toggleAudio(); return; }
     if (e.key.length === 1) app.key(e.key);
     else if (e.key === 'ArrowLeft') app.pan(-1, 0);
     else if (e.key === 'ArrowRight') app.pan(1, 0);
@@ -151,6 +160,21 @@ try {
   pinBtn.addEventListener('click', togglePin);
 
   // (keyboard/mouse listeners are managed via attachInput/detachInput above)
+
+  // ===================== generative audio (module: ./audio.js) =====================
+  const { AudioEngine } = await import('./audio.js');
+  const AU_ENGINE = new AudioEngine();
+
+
+  const sndBtn = document.getElementById('snd');
+  function toggleAudio() {
+    const st = AU_ENGINE.toggle();
+    sndBtn.textContent = '♪ ' + st;
+  }
+  sndBtn.addEventListener('click', toggleAudio);
+
+  setInterval(() => { try { AU_ENGINE.retune(app.audio_state()); } catch (_) {} }, 150);
+
 
   let lastStatus = 0;
   function schedule() {
