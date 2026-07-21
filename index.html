@@ -126,12 +126,31 @@ try {
       tPrev = [x, y];
     } else if (e.touches.length === 2) {
       const d = tdist(e.touches);
-      if (pinch > 0) app.wheel((d - pinch) * 0.5);
+      if (pinch > 0) app.wheel((d - pinch) * 0.15);
       pinch = d;
     }
   }, { passive: false });
+
+  // double-tap = follow (cycle targets, like the f key)
+  let lastTap = 0, lastTapX = 0, lastTapY = 0;
   canvas.addEventListener('touchend', e => {
-    if (e.touches.length === 0) tPrev = null;
+    if (e.touches.length === 0) {
+      if (tPrev) {
+        const dx = e.changedTouches[0].clientX - tPrev[0];
+        const dy = e.changedTouches[0].clientY - tPrev[1];
+        if (Math.hypot(dx, dy) < 10) {
+          const now = Date.now();
+          const [tx, ty] = [e.changedTouches[0].clientX, e.changedTouches[0].clientY];
+          if (now - lastTap < 320 && Math.hypot(tx - lastTapX, ty - lastTapY) < 30) {
+            app.key('f');
+            lastTap = 0;
+          } else {
+            lastTap = now; lastTapX = tx; lastTapY = ty;
+          }
+        }
+      }
+      tPrev = null;
+    }
     if (e.touches.length < 2) pinch = 0;
   });
   function attachInput(win) {
